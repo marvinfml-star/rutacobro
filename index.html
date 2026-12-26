@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f4c5c"><link rel="manifest" href="manifest.webmanifest"><title>RutaCobro</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:#f3f5f4;color:#14262b;padding-bottom:76px}
+header{background:#0f4c5c;color:#fff;padding:14px 16px;position:sticky;top:0;z-index:2}header b{font-size:1.15rem}header span{display:block;font-size:.8rem;opacity:.8}
+main{max-width:620px;margin:auto;padding:10px}
+.card{background:#fff;border-radius:12px;padding:12px;margin:9px 0;box-shadow:0 1px 3px #0001}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}.muted{color:#5d6f73;font-size:.83rem}
+.tag{font-size:.72rem;padding:2px 8px;border-radius:20px;background:#e6ecec;white-space:nowrap}.r{background:#fde2e1;color:#9b1c1c}.a{background:#fdefd0;color:#8a5a00}.g{background:#def2e3;color:#1c6b35}
+button,.btn{border:0;border-radius:9px;padding:11px 12px;font:inherit;font-weight:600;background:#0f4c5c;color:#fff;cursor:pointer;text-align:center;text-decoration:none}
+.alt{background:#e6ecec;color:#14262b}.wa{background:#1f7a45}.acts{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}.acts>*{flex:1}
+input,select{width:100%;padding:11px;border:1px solid #c5d0d1;border-radius:9px;font:inherit;margin:4px 0 9px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #dde}nav button{flex:1;background:none;color:#5d6f73;border-radius:0;padding:16px 4px}nav button[aria-current=page]{color:#0f4c5c;box-shadow:inset 0 3px #0f4c5c}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:9px}.kpi .card{margin:0}.kpi b{font-size:1.3rem;display:block}
+dialog{border:0;border-radius:14px;width:min(92vw,420px);padding:16px}dialog::backdrop{background:#0007}
+table{width:100%;border-collapse:collapse;font-size:.85rem}td,th{padding:6px 4px;border-bottom:1px solid #e3e9e9;text-align:right}td:first-child,th:first-child{text-align:left}
+</style></head><body>
+<header><b>RutaCobro</b><span id="sub"></span></header>
+<main id="v"></main>
+<nav id="nav"></nav>
+<dialog id="dlg"><form method="dialog" id="frm"></form></dialog>
+<script>
+const KEY='rutacobro.v1', $=s=>document.querySelector(s);
+const hoy=(d=0)=>{const x=new Date();x.setDate(x.getDate()+d);return x.toLocaleDateString('sv')};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const C=c=>'C$'+(c/100).toLocaleString('es-NI',{minimumFractionDigits:2,maximumFractionDigits:2});
+const cents=v=>Math.round(parseFloat(v)*100)||0;
+const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const vacio=()=>({ruta:'Mi ruta',clientes:[],mov:[],productos:[]});
+let db=vacio(), equipo=[], tab='hoy', aqui=null;
+try{db=JSON.parse(localStorage.getItem(KEY))||db}catch(e){}
+db.productos||=[];
+const FREC={diario:30,semanal:4,quincenal:2,mensual:1};
+function fecha(base,frec,k){const d=new Date(base+'T12:00');
+  if(frec==='mensual'){const dia=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+k);d.setDate(Math.min(dia,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()))}
+  else if(frec==='diario'){if(d.getDay()===0)d.setDate(d.getDate()+1);for(let i=0;i<k;i++){d.setDate(d.getDate()+1);if(d.getDay()===0)d.setDate(d.getDate()+1)}}
+  else d.setDate(d.getDate()+k*(frec==='semanal'?7:15));
+  return d.toLocaleDateString('sv')}
+/* Montos en centavos. 'fijo': interés sobre el capital inicial. 'saldo': cuota nivelada sobre saldo. La última cuota absorbe el redondeo. */
+function plan({capital,tasa,n,frec,metodo,primera}){
+  const i=tasa/100/FREC[frec], cuotas=[];
+  if(metodo==='fijo'){const it=Math.round(capital*i*n);
+    for(let k=0;k<n;k++){const c=k<n-1?Math.floor(capital/n):capital-Math.floor(capital/n)*(n-1), x=k<n-1?Math.floor(it/n):it-Math.floor(it/n)*(n-1);cuotas.push({capital:c,interes:x})}}
+  else{const a=i?Math.round(capital*i/(1-Math.pow(1+i,-n))):Math.round(capital/n);let s=capital;
+    for(let k=0;k<n;k++){const x=Math.round(s*i), c=k<n-1?Math.min(s,a-x):s;s-=c;cuotas.push({capital:c,interes:x})}}
+  return cuotas.map((q,k)=>({...q,m:q.capital+q.interes,vence:fecha(primera,frec,k)}))}
+const punto=o=>o&&Number.isFinite(o.lat)&&Number.isFinite(o.lng);
+const mapa=o=>'https://www.google.com/maps/dir/?api=1&destination='+o.lat+','+o.lng;
+const metros=(a,b)=>{const R=Math.PI/180,x=(b.lng-a.lng)*R*Math.cos((a.lat+b.lat)*R/2),y=(b.lat-a.lat)*R;return Math.hypot(x,y)*6371000};
+const lejos=m=>m<1000?Math.round(m)+' m':(m/1000).toFixed(1)+' km';
+function ubicar(ok,silencio){const no=()=>{if(!silencio)alert('No se pudo obtener la ubicación. Active el GPS y permita el acceso.')};
+  if(!navigator.geolocation)return no();
+  navigator.geolocation.getCurrentPosition(p=>ok({lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)}),no,{enableHighAccuracy:true,timeout:15000})}
+const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
+const dias=f=>Math.floor((new Date(hoy())-new Date(f))/864e5);
+
+/* Los abonos cubren primero la venta más antigua */
+function estado(d,c){
+  const m=d.mov.filter(x=>x.c===c.id);
+  let pago=m.filter(x=>x.t==='abono').reduce((a,x)=>a+x.m,0), saldo=0, vencido=0, atraso=0, mora=0;
+  for(const v of m.filter(x=>x.t==='venta').sort((a,b)=>a.vence.localeCompare(b.vence))){
+    const u=Math.min(pago,v.m); pago-=u; const r=v.m-u;
+    if(r>0){saldo+=r; const n=dias(v.vence); if(n>0){vencido+=r; atraso=Math.max(atraso,n);
+      if(v.tasaMora>0){const nd=c.moraHasta?Math.min(n,dias(c.moraHasta)):n; mora+=r*v.tasaMora/100/30*Math.max(0,nd)}}}
+  }
+  const prom=c.promesa||'', toca=prom&&prom<=hoy(), diaHoy=String(c.dia)===String(new Date().getDay());
+  /* Prioridad: atraso y monto vencido pesan más; promesa cumplida hoy y día de visita suben */
+  let p=Math.min(atraso,90)+Math.min(vencido/10000,60)+(toca?50:0)+(diaHoy?25:0);
+  if(prom>hoy()) p-=60;
+  return {saldo,vencido,atraso,prom,toca,diaHoy,p,mora:Math.round(mora)};
+}
+const lista=d=>d.clientes.map(c=>({c,e:estado(d,c)}));
+const tag=e=>e.atraso>30?`<span class="tag r">${e.atraso} días de atraso</span>`:e.atraso>0?`<span class="tag a">${e.atraso} días de atraso</span>`:'<span class="tag g">al día</span>';
+const tel=c=>{const n=String(c.tel||'').replace(/\D/g,'');return n.length===8?'505'+n:n};
+const wa=(c,t)=>`https://wa.me/${tel(c)}?text=${encodeURIComponent(t)}`;
+
+function card({c,e}){return `<div class="card"><div class="row"><b>${esc(c.nom)}</b>${tag(e)}</div>
+<div class="row muted"><span>${aqui&&punto(c)?lejos(metros(aqui,c))+' · ':''}${esc(c.zona||'')}${e.toca?' · prometió pagar':e.prom>hoy()?' · promesa '+esc(e.prom):''}</span><b>${C(e.saldo)}</b></div>
+<div class="acts"><button data-a="abono" data-id="${esc(c.id)}">Cobrar</button><button class="alt" data-a="venta" data-id="${esc(c.id)}">Fiar</button><button class="alt" data-a="prestar" data-id="${esc(c.id)}">Prestar</button><button class="alt" data-a="promesa" data-id="${esc(c.id)}">Promesa</button>
+<a class="btn wa" target="_blank" rel="noopener" href="${esc(wa(c,`Buen día, ${c.nom}. Le recordamos su saldo de ${C(e.saldo)}${e.vencido?` (vencido: ${C(e.vencido)})`:''}. ¿Qué día podemos pasar? Gracias.`))}">WhatsApp</a></div>
+<div class="acts">${punto(c)?`<a class="btn alt" target="_blank" rel="noopener" href="${mapa(c)}">🧭 Cómo llegar</a>`:''}<button class="alt" data-a="marcar" data-id="${esc(c.id)}">📍 ${punto(c)?'Volver a marcar':'Marcar ubicación'}</button>${e.mora>0?`<button class="alt" data-a="mora" data-id="${esc(c.id)}">Cargar mora ${C(e.mora)}</button>`:''}</div></div>`}
+
+const vistas={
+ hoy(){const d=x=>punto(x.c)?metros(aqui,x.c):Infinity;
+  const l=lista(db).filter(x=>x.e.saldo>0).sort((a,b)=>aqui?d(a)-d(b):b.e.p-a.e.p);
+  const cob=db.mov.filter(x=>x.t==='abono'&&x.f===hoy()).reduce((a,x)=>a+x.m,0);
+  return `<div class="kpi"><div class="card">Cobrado hoy<b>${C(cob)}</b></div><div class="card">Vencido<b>${C(l.reduce((a,x)=>a+x.e.vencido,0))}</b></div></div>
+  <div class="acts"><button class="${aqui?'alt':''}" data-a="prioridad">Por prioridad</button><button class="${aqui?'':'alt'}" data-a="cercania">Más cercanos</button></div>
+  <p class="muted">${aqui?'Ordenado por distancia en línea recta desde donde está.':'Primero los de más atraso, mayor monto y promesas para hoy.'}</p>`+(l.map(card).join('')||`<div class="card">No hay saldos. Agrega clientes en la pestaña Clientes, o prueba con datos ficticios.<div class="acts"><button data-a="demo">Ver ejemplo</button></div></div>`)},
+ clientes(){return `<div class="acts"><button data-a="nuevo">+ Cliente</button></div>`+lista(db).sort((a,b)=>a.c.nom.localeCompare(b.c.nom)).map(card).join('')},
+ catalogo(){return `<div class="acts"><button data-a="producto">+ Producto o servicio</button></div>`+(db.productos.map(p=>`<div class="card row"><div><b>${esc(p.nom)}</b><div class="muted">${esc(p.tipo)}</div></div><b>${C(p.precio)}</b><span><button class="alt" data-a="editprod" data-id="${esc(p.id)}">Editar</button> <button class="alt" data-a="quitar" data-id="${esc(p.id)}" aria-label="Quitar">✕</button></span></div>`).join('')||'<div class="card">Agregue lo que vende o los servicios que presta, con su precio. Luego los elige al fiar.</div>')},
+ cierre(){const v=new Set(),m=db.mov.filter(x=>x.f===hoy()&&!x.mora&&!(x.prestamo&&v.has(x.prestamo))&&(v.add(x.prestamo),true)),n=i=>esc(db.clientes.find(c=>c.id===i)?.nom);
+  const h=db.mov.filter(x=>x.f===hoy()),s=t=>h.filter(x=>x.t===t&&!x.prestamo&&!x.mora).reduce((a,x)=>a+x.m,0),prestado=h.reduce((a,x)=>a+(x.prestamo?x.capital:0),0);
+  return `<div class="kpi"><div class="card">Cobrado<b>${C(s('abono'))}</b></div><div class="card">Fiado<b>${C(s('venta'))}</b></div><div class="card">Prestado<b>${C(prestado)}</b></div><div class="card">Entregar<b>${C(s('abono')-prestado)}</b></div></div>
+  <p class="muted">«Entregar» = cobrado menos prestado hoy. No incluye el dinero con que salió a la ruta.</p>
+  <div class="card"><b>Movimientos de hoy</b><table>${m.map(x=>`<tr><td>${n(x.c)}</td><td>${x.prestamo?'préstamo':x.t}${x.det?'<br><span class="muted">'+esc(x.prestamo?db.mov.filter(y=>y.prestamo===x.prestamo).length+' cuotas':x.det)+'</span>':''}${punto(x)?` <a target="_blank" rel="noopener" href="${mapa(x)}">📍</a>`:''}</td><td>${C(x.prestamo?db.mov.reduce((a,y)=>a+(y.prestamo===x.prestamo?y.capital:0),0):x.m)}</td><td><button class="alt" data-a="borrar" data-id="${esc(x.id)}" aria-label="Anular">✕</button></td></tr>`).join('')||'<tr><td>Sin movimientos</td></tr>'}</table></div>
+  <div class="card"><label>Nombre de esta ruta<input id="ruta" value="${esc(db.ruta)}"></label>
+  <div class="acts"><button data-a="enviar">Enviar cierre al supervisor</button><button class="alt" data-a="csv">Excel / Power BI</button></div>
+  <div class="acts"><label class="btn alt">Restaurar respaldo<input type="file" accept=".json" id="rest" hidden></label></div></div>`},
+ super(){const f=equipo.map(d=>{const l=lista(d);return{r:d.ruta,fecha:d.fecha,cart:l.reduce((a,x)=>a+x.e.saldo,0),ven:l.reduce((a,x)=>a+x.e.vencido,0),cob:d.mov.filter(x=>x.t==='abono'&&x.f===d.fecha).reduce((a,x)=>a+x.m,0),top:l.filter(x=>x.e.vencido>0).map(x=>({...x,r:d.ruta}))}});
+  const top=f.flatMap(x=>x.top).sort((a,b)=>b.e.vencido-a.e.vencido).slice(0,10);
+  return `<div class="card"><b>Panel del supervisor</b><p class="muted">Carga los archivos de cierre que te mandan los cobradores. No se suben a internet y no modifican tu ruta.</p><label class="btn">Cargar cierres<input type="file" accept=".json" multiple id="eq" hidden></label></div>`+
+  (f.length?`<div class="card"><table><tr><th>Ruta</th><th>Cobrado</th><th>Cartera</th><th>Mora</th></tr>${f.map(x=>`<tr><td>${esc(x.r)}<br><span class="muted">${esc(x.fecha)}</span></td><td>${C(x.cob)}</td><td>${C(x.cart)}</td><td>${x.cart?Math.round(x.ven/x.cart*100):0}%</td></tr>`).join('')}</table></div>
+  <div class="card"><b>10 clientes con más saldo vencido</b><table>${top.map(x=>`<tr><td>${esc(x.c.nom)}<br><span class="muted">${esc(x.r)} · ${x.e.atraso} días</span></td><td>${C(x.e.vencido)}</td></tr>`).join('')}</table></div>`:'')}
+};
+function render(){
+  $('#v').innerHTML=vistas[tab](); $('#sub').textContent=db.ruta+' · '+hoy();
+  $('#nav').innerHTML=[['hoy','Hoy'],['clientes','Clientes'],['catalogo','Catálogo'],['cierre','Cierre'],['super','Supervisor']].map(([k,t])=>`<button data-tab="${k}"${k===tab?' aria-current="page"':''}>${t}</button>`).join('');
+}
+function pedir(titulo,campos,ok){
+  $('#frm').innerHTML=`<h3>${esc(titulo)}</h3>${campos}<div class="acts"><button type="button" class="alt" id="no">Cancelar</button><button value="ok">Guardar</button></div>`;
+  $('#dlg').returnValue=''; $('#no').onclick=()=>$('#dlg').close();
+  $('#dlg').onclose=()=>{if($('#dlg').returnValue==='ok'){ok(Object.fromEntries(new FormData($('#frm'))));save();render()}};
+  $('#dlg').showModal();
+}
+function bajar(nombre,texto,tipo){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([texto],{type:tipo}));a.download=nombre;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+const acciones={
+ nuevo(){pedir('Nuevo cliente',`<label>Nombre<input name="nom" required></label><label>Teléfono<input name="tel" inputmode="tel"></label><label>Zona o comunidad<input name="zona"></label><label>Día de visita<select name="dia">${['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'].map((d,i)=>`<option value="${i}"${i===1?' selected':''}>${d}</option>`).join('')}</select></label>`,f=>db.clientes.push({id:id(),...f}))},
+ venta(c){pedir('Fiar a '+c.nom,`${db.productos.length?`<label>Producto o servicio<select name="prod" id="prod"><option value="">Otro (escribir monto)</option>${db.productos.map(p=>`<option value="${esc(p.id)}">${esc(p.nom)} · ${C(p.precio)}</option>`).join('')}</select></label><label>Cantidad<input name="cant" id="cant" type="number" min="1" step="1" value="1"></label>`:''}<label>Monto C$<input name="m" type="number" step="0.01" min="0.01" required></label><label>Vence<input name="vence" type="date" value="${hoy(8)}" required></label>`,f=>{const p=db.productos.find(x=>x.id===f.prod);db.mov.push({id:id(),c:c.id,t:'venta',m:cents(f.m),f:hoy(),vence:f.vence,det:p?f.cant+' x '+p.nom:''})});
+  const calc=()=>{const p=db.productos.find(x=>x.id===$('#prod').value);if(p)$('#frm [name=m]').value=(p.precio*(+$('#cant').value||1)/100).toFixed(2)};
+  if($('#prod'))$('#prod').oninput=$('#cant').oninput=calc},
+ prestar(c){const u=db.cond||{tasa:'',tasaMora:'0',n:4,frec:'semanal',metodo:'fijo'};
+  const op=(v,t,s)=>`<option value="${v}"${v===s?' selected':''}>${t}</option>`;
+  const leerPlan=f=>{const d={capital:cents(f.m),tasa:+f.tasa,n:Math.floor(+f.n),frec:f.frec,metodo:f.metodo,primera:f.primera};return d.capital>0&&d.tasa>=0&&d.n>=1&&d.n<=360&&FREC[d.frec]&&d.primera?plan(d):null};
+  pedir('Préstamo a '+c.nom,`<label>Capital C$<input name="m" type="number" step="0.01" min="1" required></label><label>Interés % MENSUAL<input name="tasa" type="number" step="0.01" min="0" value="${esc(u.tasa)}" required></label><label>Cálculo<select name="metodo">${op('fijo','Fijo sobre el capital',u.metodo)}${op('saldo','Sobre saldo (cuota nivelada)',u.metodo)}</select></label><label>Forma de pago<select name="frec">${['diario','semanal','quincenal','mensual'].map(x=>op(x,x,u.frec)).join('')}</select></label><label>Número de cuotas<input name="n" type="number" min="1" max="360" value="${esc(u.n)}" required></label><label>Primera cuota<input name="primera" type="date" min="${hoy()}" value="${hoy(7)}" required></label><label>Mora % mensual sobre cuota vencida<input name="tasaMora" type="number" step="0.01" min="0" value="${esc(u.tasaMora)}"></label><p id="prev" class="muted" aria-live="polite"></p>`,
+   f=>{const q=leerPlan(f);if(!q)return;const pr=id();db.cond={tasa:f.tasa,tasaMora:f.tasaMora,n:f.n,frec:f.frec,metodo:f.metodo};
+    for(const [k,x] of q.entries())db.mov.push({id:id(),c:c.id,t:'venta',prestamo:pr,f:hoy(),...x,tasaMora:+f.tasaMora||0,det:`Cuota ${k+1}/${q.length}`})});
+  $('#frm').oninput=()=>{const q=leerPlan(Object.fromEntries(new FormData($('#frm'))));const t=k=>q.reduce((a,x)=>a+x[k],0);
+   $('#prev').textContent=q?`${q.length} cuotas de ${C(q[0].m)} · Interés ${C(t('interes'))} · Total ${C(t('m'))} · Termina ${q.at(-1).vence}`:''}},
+ mora(c){const e=estado(db,c);if(e.mora>0&&confirm(`¿Cargar mora de ${C(e.mora)} a ${c.nom}?`)){db.mov.push({id:id(),c:c.id,t:'venta',mora:true,m:e.mora,f:hoy(),vence:hoy(),det:'Mora'});c.moraHasta=hoy();save();render()}},
+ marcar(c){ubicar(p=>{Object.assign(c,p);save();render();alert('Ubicación guardada para '+c.nom)})},
+ cercania(){ubicar(p=>{aqui=p;render()})},
+ prioridad(){aqui=null;render()},
+ producto(_,i){const p=db.productos.find(x=>x.id===i);pedir(p?'Editar':'Nuevo producto o servicio',`<label>Nombre<input name="nom" maxlength="60" value="${esc(p?.nom||'')}" required></label><label>Tipo<select name="tipo"><option>producto</option><option${p?.tipo==='servicio'?' selected':''}>servicio</option></select></label><label>Precio C$<input name="precio" type="number" step="0.01" min="0.01" value="${p?p.precio/100:''}" required></label>`,
+  f=>{const d={nom:f.nom,tipo:f.tipo,precio:cents(f.precio)};p?Object.assign(p,d):db.productos.push({id:id(),...d})})},
+ editprod(_,i){acciones.producto(null,i)},
+ quitar(_,i){if(confirm('¿Quitar del catálogo? Lo ya fiado no cambia.')){db.productos=db.productos.filter(x=>x.id!==i);save();render()}},
+ abono(c){const e=estado(db,c);if(!e.saldo)return alert('Este cliente no tiene saldo.');
+  pedir('Cobrar a '+c.nom,`<p class="muted">Saldo ${C(e.saldo)}</p><label>Monto recibido C$<input name="m" type="number" step="0.01" min="0.01" max="${(e.saldo/100).toFixed(2)}" required></label>`,f=>{const m=cents(f.m),a={id:id(),c:c.id,t:'abono',m,f:hoy()};db.mov.push(a);c.promesa='';ubicar(p=>{Object.assign(a,p);save();render()},true);
+   if(tel(c))setTimeout(()=>{if(confirm('¿Enviar recibo por WhatsApp?'))window.open(wa(c,`Recibo ${db.ruta} ${hoy()}: recibimos ${C(m)} de ${c.nom}. Saldo pendiente: ${C(e.saldo-m)}. Gracias.`),'_blank','noopener')},50)})},
+ promesa(c){pedir('Promesa de pago de '+c.nom,`<label>Día prometido<input name="p" type="date" min="${hoy()}" value="${hoy(1)}" required></label>`,f=>c.promesa=f.p)},
+ borrar(_,i){const x=db.mov.find(y=>y.id===i);if(x&&confirm(x.prestamo?'¿Anular el préstamo completo con todas sus cuotas?':'¿Anular este movimiento?')){db.mov=db.mov.filter(y=>y.id!==i&&!(x.prestamo&&y.prestamo===x.prestamo));save();render()}},
+ enviar(){const n=`cierre-${db.ruta.replace(/[^\w-]+/g,'_')}-${hoy()}.json`,t=JSON.stringify({...db,fecha:hoy()}),file=new File([t],n,{type:'application/json'});
+  if(navigator.canShare?.({files:[file]}))navigator.share({files:[file],title:n}).catch(()=>{});else bajar(n,t,'application/json')},
+ csv(){const q=v=>{let s=String(v??'');if(typeof v!=='number'&&/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const f=[['ruta','fecha','cliente','zona','tipo','monto','vence','detalle','capital','interes','lat','lng'],...db.mov.map(m=>{const c=db.clientes.find(x=>x.id===m.c)||{};return[db.ruta,m.f,c.nom,c.zona,m.mora?'mora':m.prestamo?'cuota':m.t,(m.m/100).toFixed(2),m.vence||'',m.det||'',m.prestamo?(m.capital/100).toFixed(2):'',m.prestamo?(m.interes/100).toFixed(2):'',m.lat??'',m.lng??'']})];
+  bajar(`movimientos-${hoy()}.csv`,'\ufeff'+f.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv')},
+ demo(){const n=[['Pulpería La Esquina','Barrio Central',3500,-41,500],['Miscelánea Doña Rosa','El Mercado',1800,-9,0],['Abarrotería San José','Salida norte',6200,-3,2000],['Pulpería Los Pinos','Comarca La Loma',950,5,0]];
+  n.forEach(([nom,zona,m,v,ab])=>{const c={id:id(),nom,zona,tel:'',dia:'1'};db.clientes.push(c);db.mov.push({id:id(),c:c.id,t:'venta',m:m*100,f:hoy(-50),vence:hoy(v)});if(ab)db.mov.push({id:id(),c:c.id,t:'abono',m:ab*100,f:hoy(-2)})});save();render()}
+};
+const valido=d=>d&&typeof d.ruta==='string'&&Array.isArray(d.clientes)&&Array.isArray(d.mov)&&d.mov.every(m=>Number.isFinite(m.m)&&(m.t==='abono'||m.t==='venta'&&typeof m.vence==='string'&&(!m.prestamo||Number.isFinite(m.capital)&&Number.isFinite(m.interes))))&&(d.productos===undefined||Array.isArray(d.productos)&&d.productos.every(p=>Number.isFinite(p.precio)));
+const leer=async f=>{try{const d=JSON.parse(await f.text());if(valido(d))return d}catch(e){}alert('No es un archivo de cierre válido: '+f.name);return null};
+addEventListener('click',ev=>{const b=ev.target.closest('[data-a],[data-tab]');if(!b)return;
+  if(b.dataset.tab){tab=b.dataset.tab;render();scrollTo(0,0);return}
+  acciones[b.dataset.a](db.clientes.find(c=>c.id===b.dataset.id),b.dataset.id)});
+addEventListener('change',async ev=>{const t=ev.target;
+  if(t.id==='ruta'){db.ruta=t.value.trim()||'Mi ruta';save();render()}
+  if(t.id==='rest'&&t.files[0]){const d=await leer(t.files[0]);if(d&&confirm('Esto reemplaza los datos de este teléfono. ¿Continuar?')){db=d;db.productos||=[];save();render()}}
+  if(t.id==='eq'){for(const f of t.files){const d=await leer(f);if(d){equipo=equipo.filter(x=>x.ruta!==d.ruta);equipo.push(d)}}render()}});
+if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+render();
+</script></body></html>
